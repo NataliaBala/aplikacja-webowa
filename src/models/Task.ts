@@ -1,5 +1,5 @@
 export type TaskPriority = "niski" | "średni" | "wysoki";
-export type TaskStatus = "todo" | "doing" | "done";
+export type TaskStatus = " todo " | " doing " | " done ";
 
 export type Task = {
     id: string;

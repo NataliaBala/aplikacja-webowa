@@ -1,55 +1,60 @@
 import type { User } from "../models/User";
+import { DatabaseService, STORES } from "./DatabaseService";
 import { users } from "./UserService";
 
 export class AuthService {
-    private static readonly AUTH_KEY = "auth_user";
-
-    static login(email: string, password: string): User | null {
+    static async login(email: string, password: string): Promise<User | null> {
         // Simple mock authentication - in real app this would call an API
         // For demo purposes, we'll use firstName as username and "password" as password
         const user = users.find(u => u.firstName.toLowerCase() === email.toLowerCase());
         if (user && password === "password") {
-            localStorage.setItem(this.AUTH_KEY, JSON.stringify(user));
+            await DatabaseService.put(STORES.SETTINGS, { key: "auth_user", value: JSON.stringify(user) });
             return user;
         }
         return null;
     }
 
-    static logout(): void {
-        localStorage.removeItem(this.AUTH_KEY);
+    static async logout(): Promise<void> {
+        const settings = await DatabaseService.getAll<{ key: string; value: string }>(STORES.SETTINGS);
+        const setting = settings.find(s => s.key === "auth_user");
+        if (setting) {
+            await DatabaseService.delete(STORES.SETTINGS, "auth_user");
+        }
     }
 
-    static getCurrentUser(): User | null {
-        const stored = localStorage.getItem(this.AUTH_KEY);
-        if (stored) {
-            try {
-                return JSON.parse(stored);
-            } catch {
-                return null;
+    static async getCurrentUser(): Promise<User | null> {
+        try {
+            const settings = await DatabaseService.getAll<{ key: string; value: string }>(STORES.SETTINGS);
+            const setting = settings.find(s => s.key === "auth_user");
+            if (setting) {
+                return JSON.parse(setting.value);
             }
+        } catch {
+            return null;
         }
         return null;
     }
 
-    static isAuthenticated(): boolean {
-        return this.getCurrentUser() !== null;
+    static async isAuthenticated(): Promise<boolean> {
+        const user = await this.getCurrentUser();
+        return user !== null;
     }
 
-    static hasRole(role: string): boolean {
-        const user = this.getCurrentUser();
+    static async hasRole(role: string): Promise<boolean> {
+        const user = await this.getCurrentUser();
         return user?.role === role;
     }
 
-    static hasAnyRole(roles: string[]): boolean {
-        const user = this.getCurrentUser();
+    static async hasAnyRole(roles: string[]): Promise<boolean> {
+        const user = await this.getCurrentUser();
         return user ? roles.includes(user.role) : false;
     }
 
-    static canAccessAdminFeatures(): boolean {
+    static async canAccessAdminFeatures(): Promise<boolean> {
         return this.hasRole("admin");
     }
 
-    static canAccessDevFeatures(): boolean {
+    static async canAccessDevFeatures(): Promise<boolean> {
         return this.hasAnyRole(["admin", "devops", "developer"]);
     }
 }

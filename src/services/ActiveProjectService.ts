@@ -1,14 +1,21 @@
-const STORAGE_KEY = "manafeMe.activeProject";
+import { DatabaseService, STORES } from "./DatabaseService";
 
 export const activeProjectService = {
-    get(): string | null {
-        return localStorage.getItem(STORAGE_KEY);
+    async get(): Promise<string | null> {
+        const settings = await DatabaseService.getAll<{ key: string; value: string }>(STORES.SETTINGS);
+        const setting = settings.find(s => s.key === "activeProject");
+        return setting?.value ?? null;
     },
-    set(projectId: string | null) {
+
+    async set(projectId: string | null): Promise<void> {
         if (projectId) {
-            localStorage.setItem(STORAGE_KEY, projectId);
+            await DatabaseService.put(STORES.SETTINGS, { key: "activeProject", value: projectId });
         } else {
-            localStorage.removeItem(STORAGE_KEY);
+            const settings = await DatabaseService.getAll<{ key: string; value: string }>(STORES.SETTINGS);
+            const setting = settings.find(s => s.key === "activeProject");
+            if (setting) {
+                await DatabaseService.delete(STORES.SETTINGS, "activeProject");
+            }
         }
     }
 };

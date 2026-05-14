@@ -4,6 +4,7 @@ import type { Story } from "./models/Story";
 import type { Task } from "./models/Task";
 import type { Notification } from "./models/Notification";
 import type { User } from "./models/User";
+import { DatabaseService } from "./services/DatabaseService";
 import { projectStorage } from "./services/ProjectStorage";
 import { storyStorage } from "./services/StoryStorage";
 import { taskStorage } from "./services/TaskStorage";
@@ -19,6 +20,7 @@ export default function App() {
  const [notifications, setNotifications] = useState<Notification[]>([]);
  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
  const [currentUser, setCurrentUser] = useState<User | null>(null);
+ const [isLoading, setIsLoading] = useState(true);
  const [darkMode, setDarkMode] = useState(() => {
    if (typeof window !== 'undefined') {
      return localStorage.getItem('darkMode') === 'true' || window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -57,20 +59,40 @@ export default function App() {
  const [editTaskPriority, setEditTaskPriority] = useState<"niski" | "średni" | "wysoki">("średni");
  const [editTaskEstimatedHours, setEditTaskEstimatedHours] = useState(0);
 
- function refresh() {
-   setProjects(projectStorage.getAll());
-   setStories(storyStorage.getAll());
-   setTasks(taskStorage.getAll());
+ async function refresh() {
+   const [projects, stories, tasks, activeProjectId] = await Promise.all([
+     projectStorage.getAll(),
+     storyStorage.getAll(),
+     taskStorage.getAll(),
+     activeProjectService.get()
+   ]);
+   
+   setProjects(projects);
+   setStories(stories);
+   setTasks(tasks);
+   setActiveProjectId(activeProjectId);
+   
    if (currentUser) {
-     setNotifications(notificationService.getByUser(currentUser.id));
+     const notifications = await notificationService.getByUser(currentUser.id);
+     setNotifications(notifications);
    }
-   setActiveProjectId(activeProjectService.get());
  }
 
  useEffect(() => {
-   const user = AuthService.getCurrentUser();
-   setCurrentUser(user);
-   refresh();
+   const initializeApp = async () => {
+     try {
+       await DatabaseService.init();
+       const user = await AuthService.getCurrentUser();
+       setCurrentUser(user);
+       await refresh();
+     } catch (error) {
+       console.error("Failed to initialize app:", error);
+     } finally {
+       setIsLoading(false);
+     }
+   };
+
+   initializeApp();
  }, []);
 
  useEffect(() => {
@@ -82,21 +104,27 @@ export default function App() {
  function handleLogin(e: React.FormEvent) {
    e.preventDefault();
    setLoginError("");
-   const user = AuthService.login(loginEmail, loginPassword);
-   if (user) {
-     setCurrentUser(user);
-     setLoginEmail("");
-     setLoginPassword("");
-   } else {
-     setLoginError("Nieprawidłowe dane logowania");
-   }
+   const performLogin = async () => {
+     const user = await AuthService.login(loginEmail, loginPassword);
+     if (user) {
+       setCurrentUser(user);
+       setLoginEmail("");
+       setLoginPassword("");
+     } else {
+       setLoginError("Nieprawidłowe dane logowania");
+     }
+   };
+   performLogin();
  }
 
  function handleLogout() {
-   AuthService.logout();
-   setCurrentUser(null);
-   setNotifications([]);
-   setActiveProjectId(null);
+   const performLogout = async () => {
+     await AuthService.logout();
+     setCurrentUser(null);
+     setNotifications([]);
+     setActiveProjectId(null);
+   };
+   performLogout();
  }
 
  useEffect(() => {
@@ -118,19 +146,22 @@ export default function App() {
  function handleCreate(e: React.FormEvent) {
    e.preventDefault();
    if (!name.trim() || !currentUser) return;
-   const newProject = projectStorage.create({ name, description });
-   setName("");
-   setDescription("");
-   // Notify all admins
-   users.filter(u => u.role === "admin").forEach(admin => {
-     notificationService.create({
-       title: "Utworzono nowy projekt",
-       message: `Projekt "${newProject.name}" został utworzony.`,
-       priority: "high",
-       recipientId: admin.id
-     });
-   });
-   refresh();
+   const performCreate = async () => {
+     const newProject = await projectStorage.create({ name, description });
+     setName("");
+     setDescription("");
+     // Notify all admins
+     for (const admin of users.filter(u => u.role === "admin")) {
+       await notificationService.create({
+         title: "Utworzono nowy projekt",
+         message: `Projekt "${newProject.name}" został utworzony.`,
+         priority: "high",
+         recipientId: admin.id
+       });
+     }
+     await refresh();
+   };
+   performCreate();
  }
 
  function startEdit(p: Project) {
@@ -149,31 +180,40 @@ export default function App() {
    e.preventDefault();
    if (!editingId) return;
    if (!editName.trim()) return;
-   projectStorage.update(editingId, { name: editName, description: editDescription });
-   cancelEdit();
-   refresh();
+   const performUpdate = async () => {
+     await projectStorage.update(editingId, { name: editName, description: editDescription });
+     cancelEdit();
+     await refresh();
+   };
+   performUpdate();
  }
 
  function remove(id: string) {
-   projectStorage.remove(id);
-   refresh();
+   const performRemove = async () => {
+     await projectStorage.remove(id);
+     await refresh();
+   };
+   performRemove();
  }
 
  function handleCreateStory(e: React.FormEvent) {
    e.preventDefault();
    if (!storyName.trim() || !activeProjectId || !currentUser) return;
-   storyStorage.create({
-     name: storyName,
-     description: storyDescription,
-     priority: storyPriority,
-     projectId: activeProjectId,
-     status: "todo",
-     ownerId: currentUser.id
-   });
-   setStoryName("");
-   setStoryDescription("");
-   setStoryPriority("średni");
-   refresh();
+   const performCreate = async () => {
+     await storyStorage.create({
+       name: storyName,
+       description: storyDescription,
+       priority: storyPriority,
+       projectId: activeProjectId,
+       status: "todo",
+       ownerId: currentUser.id
+     });
+     setStoryName("");
+     setStoryDescription("");
+     setStoryPriority("średni");
+     await refresh();
+   };
+   performCreate();
  }
 
  function startEditStory(s: Story) {
@@ -194,46 +234,55 @@ export default function App() {
    e.preventDefault();
    if (!editingStoryId) return;
    if (!editStoryName.trim()) return;
-   storyStorage.update(editingStoryId, {
-     name: editStoryName,
-     description: editStoryDescription,
-     priority: editStoryPriority
-   });
-   cancelEditStory();
-   refresh();
+   const performUpdate = async () => {
+     await storyStorage.update(editingStoryId, {
+       name: editStoryName,
+       description: editStoryDescription,
+       priority: editStoryPriority
+     });
+     cancelEditStory();
+     await refresh();
+   };
+   performUpdate();
  }
 
  function removeStory(id: string) {
-   storyStorage.remove(id);
-   refresh();
+   const performRemove = async () => {
+     await storyStorage.remove(id);
+     await refresh();
+   };
+   performRemove();
  }
 
  function handleCreateTask(e: React.FormEvent) {
    e.preventDefault();
    if (!taskName.trim() || !selectedStoryId) return;
-   const newTask = taskStorage.create({
-     name: taskName,
-     description: taskDescription,
-     priority: taskPriority,
-     storyId: selectedStoryId,
-     estimatedHours: taskEstimatedHours,
-     status: "todo"
-   });
-   setTaskName("");
-   setTaskDescription("");
-   setTaskPriority("średni");
-   setTaskEstimatedHours(0);
-   // Notify story owner
-   const story = stories.find(s => s.id === selectedStoryId);
-   if (story) {
-     notificationService.create({
-       title: "Nowe zadanie w historyjce",
-       message: `Dodano zadanie "${newTask.name}" do historyjki "${story.name}".`,
-       priority: "medium",
-       recipientId: story.ownerId
+   const performCreate = async () => {
+     const newTask = await taskStorage.create({
+       name: taskName,
+       description: taskDescription,
+       priority: taskPriority,
+       storyId: selectedStoryId,
+       estimatedHours: taskEstimatedHours,
+       status: "todo"
      });
-   }
-   refresh();
+     setTaskName("");
+     setTaskDescription("");
+     setTaskPriority("średni");
+     setTaskEstimatedHours(0);
+     // Notify story owner
+     const story = stories.find(s => s.id === selectedStoryId);
+     if (story) {
+       await notificationService.create({
+         title: "Nowe zadanie w historyjce",
+         message: `Dodano zadanie "${newTask.name}" do historyjki "${story.name}".`,
+         priority: "medium",
+         recipientId: story.ownerId
+       });
+     }
+     await refresh();
+   };
+   performCreate();
  }
 
  function startEditTask(t: Task) {
@@ -256,74 +305,77 @@ export default function App() {
    e.preventDefault();
    if (!editingTaskId) return;
    if (!editTaskName.trim()) return;
-   taskStorage.update(editingTaskId, {
-     name: editTaskName,
-     description: editTaskDescription,
-     priority: editTaskPriority,
-     estimatedHours: editTaskEstimatedHours
-   });
-   cancelEditTask();
-   refresh();
+   const performUpdate = async () => {
+     await taskStorage.update(editingTaskId, {
+       name: editTaskName,
+       description: editTaskDescription,
+       priority: editTaskPriority,
+       estimatedHours: editTaskEstimatedHours
+     });
+     cancelEditTask();
+     await refresh();
+   };
+   performUpdate();
  }
 
  function removeTask(id: string) {
-   const task = tasks.find(t => t.id === id);
-   taskStorage.remove(id);
-   // Update story status
-   if (task) {
-     storyStorage.updateStatusBasedOnTasks(task.storyId);
-     // Notify story owner
-     const story = stories.find(s => s.id === task.storyId);
-     if (story) {
-       notificationService.create({
-         title: "Usunięcie zadania z historyjki",
-         message: `Usunięto zadanie "${task.name}" z historyjki "${story.name}".`,
-         priority: "medium",
-         recipientId: story.ownerId
-       });
+   const performRemove = async () => {
+     const task = tasks.find(t => t.id === id);
+     await taskStorage.remove(id);
+     // Update story status
+     if (task) {
+       await storyStorage.updateStatusBasedOnTasks(task.storyId);
+       // Notify story owner
+       const story = stories.find(s => s.id === task.storyId);
+       if (story) {
+         await notificationService.create({
+           title: "Usuńcie zadania z historyjki",
+           message: `Usuńto zadanie "${task.name}" z historyjki "${story.name}".`,
+           priority: "medium",
+           recipientId: story.ownerId
+         });
+       }
      }
-   }
-   refresh();
+     await refresh();
+   };
+   performRemove();
  }
 
- function assignTask(taskId: string, userId: string) {
+ async function assignTask(taskId: string, userId: string) {
    const now = new Date().toISOString();
-   taskStorage.update(taskId, {
+   await taskStorage.update(taskId, {
      status: "doing",
      assignedUserId: userId,
      startedAt: now
    });
    const task = tasks.find(t => t.id === taskId);
    if (task) {
-     // Notify the assigned user
-     notificationService.create({
+     await notificationService.create({
        title: "Przypisanie osoby do zadania",
        message: `Zostałeś przypisany do zadania "${task.name}".`,
        priority: "high",
        recipientId: userId
      });
-     // If story was todo, change to doing
      const story = stories.find(s => s.id === task.storyId);
      if (story && story.status === "todo") {
-       storyStorage.update(story.id, { status: "doing" });
+       await storyStorage.update(story.id, { status: "doing" });
      }
    }
-   refresh();
+   await refresh();
  }
 
- function completeTask(taskId: string) {
+ async function completeTask(taskId: string) {
    const task = tasks.find(t => t.id === taskId);
    const now = new Date().toISOString();
-   taskStorage.update(taskId, {
+   await taskStorage.update(taskId, {
      status: "done",
      completedAt: now
    });
    if (task) {
-     storyStorage.updateStatusBasedOnTasks(task.storyId);
-     // Notify story owner
+     await storyStorage.updateStatusBasedOnTasks(task.storyId);
      const story = stories.find(s => s.id === task.storyId);
      if (story) {
-       notificationService.create({
+       await notificationService.create({
          title: "Zmiana statusu zadania w historyjce",
          message: `Zadanie "${task.name}" w historyjce "${story.name}" zostało zakończone.`,
          priority: "medium",
@@ -331,12 +383,15 @@ export default function App() {
        });
      }
    }
-   refresh();
+   await refresh();
  }
 
  function setActiveProject(id: string | null) {
    setActiveProjectId(id);
-   activeProjectService.set(id);
+   const performSet = async () => {
+     await activeProjectService.set(id);
+   };
+   performSet();
  }
 
  function toggleDarkMode() {
@@ -355,13 +410,19 @@ export default function App() {
 
  function viewNotification(notification: Notification) {
    setSelectedNotification(notification);
-   notificationService.markAsRead(notification.id);
-   refresh();
+   const performMark = async () => {
+     await notificationService.markAsRead(notification.id);
+     await refresh();
+   };
+   performMark();
  }
 
  function markAsRead(notification: Notification) {
-   notificationService.markAsRead(notification.id);
-   refresh();
+   const performMark = async () => {
+     await notificationService.markAsRead(notification.id);
+     await refresh();
+   };
+   performMark();
  }
 
  function closeModal() {
@@ -370,7 +431,14 @@ export default function App() {
 
  return (
 <div className="min-h-screen bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 max-w-4xl mx-auto p-6 font-sans">
-{!currentUser ? (
+{isLoading ? (
+  <div className="flex items-center justify-center min-h-screen">
+    <div className="text-center">
+      <p className="text-xl font-semibold mb-4">Ładowanie aplikacji...</p>
+      <div className="animate-spin">⏳</div>
+    </div>
+  </div>
+) : !currentUser ? (
   // LOGIN FORM
   <div className="flex items-center justify-center min-h-screen">
     <div className="bg-white dark:bg-gray-800 p-8 rounded-lg shadow-lg w-full max-w-md">
@@ -742,8 +810,19 @@ export default function App() {
 </ul>
        )}
 <div className="mt-4">
-<button onClick={() => { projectStorage.clear(); refresh(); }} className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 transition">
-           Wyczyść wszystko (localStorage)
+<button onClick={() => { 
+  const performClear = async () => { 
+    await Promise.all([
+      projectStorage.clear(),
+      storyStorage.clear(),
+      taskStorage.clear(),
+      notificationService.clear()  // jeśli masz taką metodę
+    ]);
+    await refresh(); 
+  }; 
+  performClear(); 
+}} className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 transition">
+  Wyczyść wszystko
 </button>
 </div>
 </section>

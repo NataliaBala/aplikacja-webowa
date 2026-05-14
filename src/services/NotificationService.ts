@@ -1,52 +1,35 @@
 import type { Notification } from "../models/Notification";
+import { getStorage } from "./storage";
 
-const STORAGE_KEY = "manafeMe.notifications";
-
-function read(): Notification[] {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    try {
-        return JSON.parse(raw) as Notification[];
-    } catch {
-        return [];
-    }
-}
-
-function write(notifications: Notification[]) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(notifications));
-}
+const storage = getStorage<Notification>('notifications');
 
 export const notificationService = {
-    getAll(): Notification[] {
-        return read();
+    getAll: () => storage.getAll(),
+
+    async getByUser(userId: string): Promise<Notification[]> {
+        const notifications = await this.getAll();
+        return notifications.filter(n => n.recipientId === userId);
     },
-    getByUser(userId: string): Notification[] {
-        return read().filter(n => n.recipientId === userId);
+
+    async getUnreadByUser(userId: string): Promise<Notification[]> {
+        const notifications = await this.getAll();
+        return notifications.filter(n => n.recipientId === userId && !n.isRead);
     },
-    getUnreadByUser(userId: string): Notification[] {
-        return read().filter(n => n.recipientId === userId && !n.isRead);
-    },
-    create(notification: Omit<Notification, "id" | "date" | "isRead">): Notification {
-        const notifications = read();
-        const newNotification: Notification = {
-            id: crypto.randomUUID(),
+
+    create: (notification: Omit<Notification, "id" | "date" | "isRead">) => {
+        return storage.create({
             date: new Date().toISOString(),
             isRead: false,
             ...notification
-        };
-        notifications.unshift(newNotification);
-        write(notifications);
-        return newNotification;
+        });
     },
-    markAsRead(id: string): boolean {
-        const notifications = read();
-        const idx = notifications.findIndex(n => n.id === id);
-        if (idx === -1) return false;
-        notifications[idx].isRead = true;
-        write(notifications);
+
+    async markAsRead(id: string): Promise<boolean> {
+        const notification = (await this.getAll()).find(n => n.id === id);
+        if (!notification) return false;
+        await storage.update(id, { isRead: true });
         return true;
     },
-    clear() {
-        localStorage.removeItem(STORAGE_KEY);
-    }
+
+    clear: () => storage.clear()
 };
